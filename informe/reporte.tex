@@ -1,0 +1,1019 @@
+\documentclass[11pt,a4paper]{article}
+
+% ---------- Codificación e idioma ----------
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[spanish,es-tabla]{babel}
+\usepackage{textcomp}
+
+% ---------- Márgenes y presentación ----------
+\usepackage[a4paper,margin=2.5cm]{geometry}
+\usepackage{graphicx}
+\usepackage{url}
+\usepackage{longtable}
+\usepackage{array}
+\usepackage{verbatim}
+\usepackage{parskip}
+
+\graphicspath{{../assets/img/}{assets/img/}}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.55em}
+\renewcommand{\arraystretch}{1.25}
+\setlength{\tabcolsep}{3.5pt}
+\sloppy
+
+\title{\textbf{Sistema de administración para tienda de cartas}\\[0.4em]
+\large Reporte técnico: modelo, diagramas, funcionamiento y bitácora}
+\author{Documentación del proyecto}
+\date{1 de diciembre de 2026}
+
+\begin{document}
+
+% ================= PORTADA =================
+\begin{titlepage}
+  \centering
+  \vspace*{2.2cm}
+  {\Huge\bfseries Sistema de administración\\[0.35em] para tienda de cartas\par}
+  \vspace{1.2cm}
+  {\Large Reporte técnico\par}
+  \vspace{0.4cm}
+  {\large Modelo de datos, diagramas, funcionamiento\\ y bitácora de desarrollo\par}
+  \vfill
+  {\large Versión 1.0\par}
+  \vspace{0.25cm}
+  {\large 1 de diciembre de 2026\par}
+  \vspace{0.9cm}
+  {\small Documentación obtenida mediante el análisis del código fuente y de la estructura de la base de datos,\\
+  la documentación y la bitácora del repositorio del proyecto.\par}
+  \vspace*{1.2cm}
+\end{titlepage}
+
+% ================= RESUMEN =================
+\section*{Resumen ejecutivo}
+\addcontentsline{toc}{section}{Resumen ejecutivo}
+
+Este documento describe el sistema de administración para una tienda de cartas
+coleccionables (TCG): qué problema resuelve, cómo está construido, qué datos
+almacena, cómo interactúan los dos roles de usuario y qué medidas de seguridad
+protegen la instancia publicada.
+
+El sistema combina una interfaz web ligera en HTML, CSS y JavaScript puro con un
+backend en Python estándar (\texttt{http.server} y \texttt{sqlite3}), sin
+frameworks ni dependencias externas. La lógica de negocio y la autorización viven
+en el servidor; el navegador solo consume una API REST en formato JSON. La
+persistencia se apoya en SQLite y el acceso se protege con contraseñas PBKDF2,
+sesiones en cookie \texttt{HttpOnly} y HTTPS con Let's Encrypt.
+
+El documento incluye los cuatro diagramas del modelo conservados en el
+repositorio, la descripción funcional de los paneles y de la API, la matriz de
+permisos, las medidas de seguridad y de despliegue, las pruebas realizadas y la
+bitácora cronológica completa del proyecto.
+
+\tableofcontents
+\newpage
+
+% ================= 1. INTRODUCCIÓN =================
+\section{Introducción}
+
+\subsection{Propósito del sistema}
+
+El sistema permite llevar el inventario de una tienda de cartas, registrar sus
+ventas, gestionar apartados con pago adelantado, administrar preventas y
+organizar eventos. Está pensado para que el encargado de la tienda tenga siempre
+claro su inventario, sus ventas y su calendario, y para que los clientes puedan
+consultar existencias y apartar productos.
+
+\subsection{Objetivos}
+
+\begin{itemize}
+  \item Centralizar en un solo lugar el inventario de productos cerrados, cartas
+        sueltas y otros productos (figuras, tapetes, dados).
+  \item Permitir que los clientes consulten disponibilidad y aparten productos con
+        un pago adelantado.
+  \item Dar al encargado control sobre productos, ventas, apartados, preventas,
+        eventos, reportes y actividad del sistema.
+  \item Mantener una separación estricta de permisos entre cliente y encargado.
+  \item Publicar la aplicación en Internet con HTTPS, contraseñas fuertes y
+        protección ante abuso.
+\end{itemize}
+
+\subsection{Alcance}
+
+\textbf{Incluye:}
+\begin{itemize}
+  \item Registro de productos cerrados, cartas sueltas y otros productos, con sus
+        ventas.
+  \item Calendario de preventas y registro de eventos organizados.
+  \item Apartados con pago adelantado y control de existencias.
+  \item Registro de las interacciones del cliente con el sistema.
+  \item Reporte semanal de ventas.
+  \item Dos roles con permisos distintos: \texttt{cliente} y \texttt{encargado}.
+\end{itemize}
+
+\textbf{No incluye:}
+\begin{itemize}
+  \item Alimentos comprados ni inventario de ingredientes de consumo humano.
+  \item Interacciones del sistema hacia el cliente (notificaciones, correo, etc.).
+  \item Integración con otros sistemas o pasarelas de pago.
+\end{itemize}
+
+\subsection{Definiciones}
+
+\begin{center}
+\small
+\begin{tabular}{|p{3.0cm}|p{11.9cm}|}
+\hline
+\textbf{Término} & \textbf{Definición} \\
+\hline
+Cliente & Persona que consulta productos, eventos y preventas, y aparta productos con un pago adelantado. \\
+\hline
+Encargado & Responsable de la tienda: registra productos y ventas, organiza eventos y consulta los reportes. \\
+\hline
+Producto cerrado & Producto sellado de fábrica que llega a la tienda. \\
+\hline
+Carta suelta & Carta individual que se vende por separado. \\
+\hline
+Set & Colección o expansión a la que pertenece un producto o una carta. \\
+\hline
+Rareza & Nivel de escasez de una carta dentro de su set. \\
+\hline
+Condición & Estado físico en que se encuentra una carta suelta. \\
+\hline
+Preventa & Venta de un producto antes de su llegada a la tienda. \\
+\hline
+Apartado & Reserva de un producto con un pago adelantado. \\
+\hline
+\end{tabular}
+\end{center}
+
+% ================= 2. ARQUITECTURA =================
+\section{Arquitectura general}
+
+\subsection{Componentes}
+
+\begin{center}
+\small
+\begin{tabular}{|p{2.5cm}|p{4.2cm}|p{7.8cm}|}
+\hline
+\textbf{Componente} & \textbf{Tecnología} & \textbf{Responsabilidad} \\
+\hline
+Frontend & HTML, CSS y JavaScript puro (módulos ES) & Interfaz de acceso, paneles por rol, formularios, tablas, diálogos y temas visuales. \\
+\hline
+Backend & Python 3 estándar: \texttt{http.server}, \texttt{sqlite3}, \texttt{hashlib}, \texttt{hmac}, \texttt{secrets} & Servidor HTTP, API REST, validación, autorización, sesiones y acceso a datos. \\
+\hline
+Persistencia & SQLite (\texttt{data/tienda.db}) & Almacena usuarios, sesiones, productos, ventas, apartados, preventas, eventos y actividad. \\
+\hline
+Servidor web & nginx como proxy inverso & Termina HTTPS, añade cabeceras, limita intentos y reenvía a la aplicación en \texttt{127.0.0.1:8000}. \\
+\hline
+Servicio & systemd (\texttt{tienda-cartas.service}) & Mantiene el backend en ejecución y lo reinicia si falla. \\
+\hline
+Certificados & Let's Encrypt + certbot & Certificado HTTPS y renovación automática. \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{Flujo de una petición}
+
+\begin{enumerate}
+  \item El navegador solicita una página o un recurso de la API.
+  \item nginx recibe la petición por HTTPS, aplica el límite de intentos si es
+        login o registro y la reenvía a \texttt{http://127.0.0.1:8000}.
+  \item El backend identifica la ruta, valida el cuerpo JSON, comprueba la sesión
+        y el rol, y ejecuta la consulta SQL parametrizada.
+  \item SQLite devuelve los datos y el backend construye la respuesta JSON.
+  \item nginx añade las cabeceras de seguridad y entrega la respuesta al
+        navegador.
+\end{enumerate}
+
+\subsection{Estructura del repositorio}
+
+\begin{verbatim}
+.
+|-- index.html            Interfaz: acceso, panel por rol y descripcion
+|-- css/styles.css        Estilos de los temas oscuro y clinica
+|-- js/main.js            API fetch, sesion, paneles, formularios y sondeo
+|-- js/theme-init.js      Tema aplicado antes de pintar (CSP sin inline)
+|-- server.py             Servidor HTTP, API REST, SQLite y permisos
+|-- db/schema.sql         Esquema de la base de datos
+|-- tests/test_api.py     Prueba de extremo a extremo de la API
+|-- assets/img/           Diagramas (PNG)
+|-- docs/                 Especificacion (PDF) y este reporte
+|-- README.md             Uso, credenciales, permisos y despliegue
+|-- CLAUDE.md             Guia de trabajo del repositorio
+`-- bitacora.md           Registro cronologico de cambios
+\end{verbatim}
+
+% ================= 3. MODELO DE DATOS =================
+\section{Modelo de datos}
+
+\subsection{Tablas}
+
+\begin{center}
+\small
+\begin{tabular}{|p{2.3cm}|p{5.4cm}|p{7.0cm}|}
+\hline
+\textbf{Tabla} & \textbf{Columnas principales} & \textbf{Claves y relaciones} \\
+\hline
+\texttt{users} & \texttt{id}, \texttt{nombre}, \texttt{email}, \texttt{password\_hash}, \texttt{rol}, \texttt{created\_at} & \texttt{id} es clave primaria; \texttt{email} es único sin distinguir mayúsculas; \texttt{rol} solo admite \texttt{cliente} o \texttt{encargado}. \\
+\hline
+\texttt{sessions} & \texttt{token\_hash}, \texttt{user\_id}, \texttt{created\_at}, \texttt{expires\_at} & \texttt{token\_hash} es clave primaria; \texttt{user\_id} referencia a \texttt{users} con borrado en cascada. \\
+\hline
+\texttt{products} & \texttt{id}, \texttt{tipo}, \texttt{nombre}, \texttt{categoria}, \texttt{tipo\_juego}, \texttt{set\_name}, \texttt{rareza}, \texttt{condicion}, \texttt{precio\_preventa}, \texttt{precio\_venta}, \texttt{cantidad} & \texttt{tipo} solo admite \texttt{cerrado}, \texttt{suelta} u \texttt{otro}; precios y cantidad no pueden ser negativos. \\
+\hline
+\texttt{sales} & \texttt{id}, \texttt{producto\_id}, \texttt{usuario\_id}, \texttt{cantidad}, \texttt{precio\_unit}, \texttt{total}, \texttt{fecha} & Referencias a \texttt{products} y \texttt{users}; \texttt{usuario\_id} identifica al encargado que registra la venta. \\
+\hline
+\texttt{reservations} & \texttt{id}, \texttt{producto\_id}, \texttt{usuario\_id}, \texttt{cantidad}, \texttt{pago\_adelantado}, \texttt{estado}, \texttt{fecha}, \texttt{fecha\_entrega} & Referencias a \texttt{products} y \texttt{users}; estado \texttt{pendiente}, \texttt{confirmado} o \texttt{cancelado}. \\
+\hline
+\texttt{presales} & \texttt{id}, \texttt{nombre}, \texttt{tipo\_juego}, \texttt{set\_name}, \texttt{fecha\_llegada}, \texttt{precio\_preventa}, \texttt{estado} & Estado \texttt{abierta} o \texttt{cerrada}; no depende de \texttt{products}. \\
+\hline
+\texttt{events} & \texttt{id}, \texttt{nombre}, \texttt{fecha}, \texttt{lugar}, \texttt{descripcion}, \texttt{created\_at} & Entidad independiente, sin claves foráneas. \\
+\hline
+\texttt{activity} & \texttt{id}, \texttt{usuario\_id}, \texttt{accion}, \texttt{detalle}, \texttt{fecha} & Referencia a \texttt{users} con borrado en cascada; registra acciones como \texttt{registro}, \texttt{login} y \texttt{apartado}. \\
+\hline
+\end{tabular}
+\end{center}
+
+\subsection{Relaciones principales}
+
+\begin{itemize}
+  \item Un usuario puede tener muchas sesiones, ventas, apartados y registros de
+        actividad (relación 1:N).
+  \item Un producto puede aparecer en muchas ventas y en muchos apartados.
+  \item Los apartados pertenecen a un cliente y a un producto; el encargado
+        cambia su estado.
+  \item Las preventas y los eventos son catálogos independientes del inventario.
+  \item Cada conexión activa las claves foráneas de SQLite con
+        \texttt{PRAGMA foreign\_keys = ON}.
+\end{itemize}
+
+\subsection{Reglas de negocio}
+
+\begin{itemize}
+  \item Al registrar una venta se descuenta la cantidad del producto y se guarda
+        el total calculado.
+  \item Al crear un apartado se descuenta la cantidad del inventario y se registra
+        la actividad correspondiente en la misma transacción.
+  \item Al cancelar un apartado se devuelve la cantidad al producto; un apartado
+        cancelado no puede volver a \texttt{pendiente}.
+  \item Las preventas y los eventos no modifican el stock: son registros de
+        calendario y de catálogo.
+  \item Una preventa puede pasar de \texttt{abierta} a \texttt{cerrada}.
+\end{itemize}
+
+% ================= 4. DIAGRAMAS =================
+\section{Diagramas del modelo}
+
+Los cuatro diagramas se reproducen sin modificaciones desde \texttt{assets/img/}.
+Se conservan los nombres originales de los archivos; las figuras se ajustan al
+ancho y alto de la página para que sean legibles en pantalla y en impresión.
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{diagrama.png}
+  \caption{Diagrama del modelo del sistema (archivo \texttt{diagrama.png}).}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{diagrama-4.png}
+  \caption{Diagrama 4 del modelo (archivo \texttt{diagrama-4.png}).}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{diagrama-de-estados.png}
+  \caption{Diagrama de estados (archivo \texttt{diagrama-de-estados.png}).}
+\end{figure}
+\clearpage
+
+\begin{figure}[p]
+  \centering
+  \includegraphics[width=\linewidth,height=0.70\textheight,keepaspectratio]{cd.png}
+  \caption{Diagrama de clases (archivo \texttt{cd.png}).}
+\end{figure}
+\clearpage
+
+% ================= 5. FUNCIONAMIENTO =================
+\section{Funcionamiento de la página}
+
+\subsection{Acceso y sesiones}
+
+\begin{enumerate}
+  \item \textbf{Registro.} El visitante crea un perfil con nombre, correo y
+        contraseña de al menos 8 caracteres. El servidor valida el correo, guarda
+        la contraseña como hash PBKDF2-HMAC-SHA256 con 210\,000 iteraciones y
+        \emph{salt} aleatorio de 16 bytes, asigna el rol \texttt{cliente} y crea
+        la sesión.
+  \item \textbf{Inicio de sesión.} El servidor busca el correo, recalcula el hash y
+        compara con \texttt{hmac.compare\_digest}. Si coincide, registra la
+        actividad \texttt{login} y emite un token aleatorio.
+  \item \textbf{Sesión.} El token se envía en una cookie \texttt{session} con
+        \texttt{HttpOnly}, \texttt{SameSite=Lax}, 12 horas de duración y
+        \texttt{Secure} cuando la petición llega por HTTPS. En la base solo se
+        guarda el SHA-256 del token.
+  \item \textbf{Validación.} En cada petición el servidor lee la cookie, calcula
+        el hash y consulta la sesión vigente. Si no existe o caducó, responde
+        \texttt{401}; si el rol no permite la acción, responde \texttt{403}.
+  \item \textbf{Cierre de sesión.} Se borra la fila de \texttt{sessions} y se
+        expira la cookie.
+\end{enumerate}
+
+\subsection{Roles y permisos}
+
+El registro público solo crea clientes; el encargado inicial se crea
+automáticamente si no existe ninguno. La autorización se verifica siempre en el
+servidor.
+
+Todas las rutas de la tabla se prefijan con \texttt{/api}; el detalle completo
+está en la tabla de la API.
+
+{\footnotesize
+\begin{longtable}{|p{4.2cm}|p{1.2cm}|p{1.8cm}|p{2.0cm}|p{4.4cm}|}
+\hline
+\textbf{Endpoint} & \textbf{Anón.} & \textbf{Cliente} & \textbf{Encargado} & \textbf{Verificación} \\
+\hline
+\endhead
+\texttt{GET /auth/me} & 401 & Sí & Sí & Sesión vigente. \\
+\hline
+\texttt{GET /products} & 401 & Sí & Sí & Sesión vigente. \\
+\hline
+\texttt{GET /sales} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{GET /reservations} & 401 & Solo los suyos & Todos & Filtro por \texttt{usuario\_id} en el cliente. \\
+\hline
+\texttt{GET /presales} & 401 & Sí & Sí & Sesión vigente. \\
+\hline
+\texttt{GET /events} & 401 & Sí & Sí & Sesión vigente. \\
+\hline
+\texttt{GET /reports/weekly} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{GET /activity} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{POST /auth/register} & Sí & --- & --- & Público; fuerza el rol cliente. \\
+\hline
+\texttt{POST /auth/login} & Sí & --- & --- & Público. \\
+\hline
+\texttt{POST /auth/logout} & Sí & Sí & Sí & Borra la sesión si existe. \\
+\hline
+\texttt{POST /products} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{POST /sales} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{POST /reservations} & 401 & Sí & 403 & Solo cliente. \\
+\hline
+\texttt{POST /presales} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{POST /events} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{PATCH /products/<id>} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{PATCH /reservations/<id>} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\texttt{PATCH /presales/<id>} & 401 & 403 & Sí & Solo encargado. \\
+\hline
+\end{longtable}
+}
+
+\subsection{Paneles por rol}
+
+\begin{center}
+\small
+\begin{tabular}{|p{2.4cm}|p{12.3cm}|}
+\hline
+\textbf{Rol} & \textbf{Paneles disponibles} \\
+\hline
+Cliente & Resumen, Inventario, Mis apartados, Preventas y Eventos. \\
+\hline
+Encargado & Resumen, Inventario, Apartados, Productos, Ventas, Preventas, Eventos, Reportes y Actividad. \\
+\hline
+\end{tabular}
+\end{center}
+
+\textbf{Cliente.} Ve el catálogo con filtros por tipo y búsqueda, consulta sus
+propios apartados, crea apartados con pago adelantado y revisa preventas y
+eventos. No ve reportes ni actividad y no puede registrar productos, ventas,
+preventas o eventos.
+
+\textbf{Encargado.} Además de consultar el catálogo, da de alta productos de los
+tres tipos, edita stock y precios, registra ventas, administra apartados
+(confirmar o cancelar), crea preventas y eventos, consulta el reporte semanal y
+revisa la actividad del sistema.
+
+\subsection{Catálogo e inventario}
+
+El catálogo muestra tarjetas con portada generada, nombre, tipo, set, rareza,
+condición, precios y existencias. Los chips permiten filtrar por \emph{Todo},
+\emph{Sellado}, \emph{Cartas sueltas} y \emph{Otros}; la búsqueda filtra por
+nombre, tipo de juego y set. El botón de recarga vuelve a pedir el catálogo.
+
+La aproximación al tiempo real se hace con un sondeo cada 15 segundos: mientras
+el usuario está en el resumen o en el catálogo, el frontend solicita
+\texttt{/api/products} y actualiza las tarjetas sin recargar la página. No se usan
+WebSockets.
+
+\subsection{Operaciones principales}
+
+\begin{itemize}
+  \item \textbf{Alta de producto.} El formulario cambia sus campos según el tipo.
+        Un producto cerrado pide tipo de juego, set, nombre, precios y cantidad;
+        una carta suelta añade rareza y condición; otros productos piden tipo,
+        nombre, precio y cantidad.
+  \item \textbf{Venta.} El encargado elige producto y cantidad; el servidor
+        comprueba existencias, descuenta stock y guarda el total.
+  \item \textbf{Apartado.} El cliente elige producto, cantidad, pago adelantado y
+        fecha de entrega opcional. El stock se descuenta al crear el apartado y se
+        devuelve si se cancela.
+  \item \textbf{Preventa.} El encargado registra nombre, fecha de llegada, precio y
+        datos opcionales del set; después puede cerrarla.
+  \item \textbf{Evento.} El encargado registra nombre, fecha, lugar y una
+        descripción breve.
+  \item \textbf{Reporte semanal.} El encargado consulta ventas de los últimos siete
+        días, resumen por día y los cinco productos más vendidos.
+\end{itemize}
+
+\subsection{Temas visuales}
+
+La interfaz tiene dos temas controlados con el atributo \texttt{data-theme} en
+\texttt{<html>}:
+
+\begin{itemize}
+  \item \texttt{oscuro}: tema por defecto del encargado y de la pantalla de acceso.
+        Fondo casi negro, superficies elevadas, barra superior morada y botones
+        blancos, inspirado en tiendas TCG.
+  \item \texttt{clinica}: tema por defecto del cliente. Fondo crema rosado,
+        superficies claras, rojo de marca y botones amarillos, inspirado en los
+        Centros Pokémon; el icono de marca son tres cartas abanicadas.
+\end{itemize}
+
+El botón de la cabecera alterna los temas y guarda la preferencia por rol en
+\texttt{localStorage} (\texttt{tienda-tema-<rol>}). El script
+\texttt{js/theme-init.js} aplica el tema antes de pintar para evitar destellos y
+permitir una política de contenido sin scripts inline.
+
+\subsection{API REST}
+
+{\footnotesize
+\begin{longtable}{|p{1.4cm}|p{3.9cm}|p{3.4cm}|p{5.5cm}|}
+\hline
+\textbf{Método} & \textbf{Ruta} & \textbf{Función} & \textbf{Propósito} \\
+\hline
+\endhead
+GET & \texttt{/api/auth/me} & \texttt{auth\_me} & Usuario de la sesión actual. \\
+\hline
+GET & \texttt{/api/products} & \texttt{products\_list} & Catálogo con filtros \texttt{tipo} y \texttt{q}. \\
+\hline
+GET & \texttt{/api/sales} & \texttt{sales\_list} & Últimas 50 ventas con producto y encargado. \\
+\hline
+GET & \texttt{/api/reservations} & \texttt{reservations\_list} & Apartados; el cliente solo ve los suyos. \\
+\hline
+GET & \texttt{/api/presales} & \texttt{presales\_list} & Preventas ordenadas por llegada. \\
+\hline
+GET & \texttt{/api/events} & \texttt{events\_list} & Eventos ordenados por fecha. \\
+\hline
+GET & \texttt{/api/reports/weekly} & \texttt{report\_weekly} & Días, resumen y productos más vendidos. \\
+\hline
+GET & \texttt{/api/activity} & \texttt{activity\_list} & Últimos 100 registros de actividad. \\
+\hline
+POST & \texttt{/api/auth/register} & \texttt{auth\_register} & Crea un cliente y su sesión. \\
+\hline
+POST & \texttt{/api/auth/login} & \texttt{auth\_login} & Verifica credenciales y crea sesión. \\
+\hline
+POST & \texttt{/api/auth/logout} & \texttt{auth\_logout} & Cierra la sesión. \\
+\hline
+POST & \texttt{/api/products} & \texttt{product\_create} & Alta de producto (encargado). \\
+\hline
+POST & \texttt{/api/sales} & \texttt{sale\_create} & Venta con descuento de stock. \\
+\hline
+POST & \texttt{/api/reservations} & \texttt{reservation\_create} & Apartado del cliente. \\
+\hline
+POST & \texttt{/api/presales} & \texttt{presale\_create} & Alta de preventa. \\
+\hline
+POST & \texttt{/api/events} & \texttt{event\_create} & Alta de evento. \\
+\hline
+PATCH & \texttt{/api/products/<id>} & \texttt{product\_update} & Cambia cantidad y precios. \\
+\hline
+PATCH & \texttt{/api/reservations/<id>} & \texttt{reservation\_update} & Cambia estado y devuelve stock al cancelar. \\
+\hline
+PATCH & \texttt{/api/presales/<id>} & \texttt{presale\_update} & Abre o cierra una preventa. \\
+\hline
+\end{longtable}
+}
+
+El cuerpo de las peticiones debe ser un objeto JSON de hasta 1\,000\,000 bytes.
+El servidor valida campos de texto, enteros, decimales y fechas
+(\texttt{AAAA-MM-DD}); los errores se traducen a \texttt{400}, \texttt{401},
+\texttt{403}, \texttt{404}, \texttt{409} o \texttt{500}. Las peticiones que
+modifican datos comprueban la cabecera \texttt{Origin} contra \texttt{Host} como
+mitigación básica de CSRF. No se admite \texttt{DELETE}: responde \texttt{405}.
+
+% ================= 6. SEGURIDAD =================
+\section{Seguridad y despliegue}
+
+\subsection{HTTPS y nginx}
+
+La aplicación se publica detrás de nginx con un certificado de Let's Encrypt que
+cubre dos nombres que apuntan a la misma IP:
+
+\begin{itemize}
+  \item \texttt{d68ae294-fb9a-4f84-96a0-6ffea9040ca7.clouding.host} (nombre del
+        VPS en Clouding).
+  \item \texttt{46-183-114-65.sslip.io} (alias DNS gratuito de respaldo).
+\end{itemize}
+
+HTTP redirige con \texttt{301} a HTTPS para ambos nombres y para la IP. La
+renovación es automática mediante \texttt{certbot.timer}; se comprobó con
+\texttt{certbot renew --dry-run}.
+
+\subsection{Servicio systemd}
+
+El backend se ejecuta como usuario de servicio \texttt{tienda}, sin login, desde
+\texttt{/var/www/tienda-cartas}. El servicio escucha solo en
+\texttt{127.0.0.1:8000}, se reinicia si falla y aplica
+\texttt{NoNewPrivileges}, \texttt{PrivateTmp} y \texttt{ProtectSystem=full}.
+
+\subsection{Cabeceras y protecciones}
+
+\begin{itemize}
+  \item \texttt{Strict-Transport-Security}, \texttt{Content-Security-Policy},
+        \texttt{Permissions-Policy}, \texttt{X-Content-Type-Options},
+        \texttt{X-Frame-Options} y \texttt{Referrer-Policy}.
+  \item \texttt{server\_tokens off} para no revelar la versión de nginx.
+  \item Límite de intentos en \texttt{/api/auth/login} y
+        \texttt{/api/auth/register}: tras varios intentos seguidos nginx responde
+        \texttt{429}.
+  \item Lista blanca de archivos estáticos: solo se publican \texttt{index.html},
+        \texttt{css/}, \texttt{js/}, \texttt{docs/} y \texttt{assets/}. El código,
+        la base de datos, las pruebas y la documentación de trabajo responden
+        \texttt{404}.
+  \item Permisos de la base: directorio \texttt{data/} en \texttt{700} y archivo
+        \texttt{tienda.db} en \texttt{600}.
+  \item UFW activo con solo los puertos 22, 80 y 443; fail2ban para SSH con
+        baneo de una hora tras cinco fallos.
+\end{itemize}
+
+% ================= 7. PRUEBAS =================
+\section{Pruebas y verificación}
+
+\subsection{Prueba de extremo a extremo}
+
+\texttt{tests/test\_api.py} usa la biblioteca estándar y una sesión de cookies.
+Cubre 19 comprobaciones: rechazo sin sesión (\texttt{401}), registro, catálogo,
+permisos por rol (\texttt{403}), login del encargado, alta de los tres tipos de
+producto, apartado, venta, eventos, preventas, reporte, actividad, cancelación
+con devolución de stock y cierre de sesión. Todas pasan con el servidor activo.
+
+\subsection{Verificación en navegador}
+
+Se comprobó en el navegador integrado, sin errores propios de consola:
+
+\begin{itemize}
+  \item Encargado: tema oscuro, barra lateral de 250 px, cinco indicadores en el
+        resumen y los nueve paneles con sus tablas.
+  \item Cliente: tema clínica, catálogo con portadas, botón de apartado cuando hay
+        existencias y formularios de encargado ocultos.
+  \item Cambio de tema: alterna \texttt{oscuro} y \texttt{clinica}, actualiza la
+        etiqueta del botón y conserva la preferencia por rol.
+  \item Sin desbordamiento horizontal en una ventana de 1000 $\times$ 700 px.
+\end{itemize}
+
+\subsection{Verificación de producción}
+
+\begin{itemize}
+  \item HTTPS responde \texttt{200} con certificado válido; HTTP redirige a HTTPS
+        para ambos nombres y para la IP.
+  \item Login con la contraseña vigente responde \texttt{200}; con la contraseña
+        anterior responde \texttt{401}.
+  \item La cookie de sesión incluye \texttt{Secure}, \texttt{HttpOnly} y
+        \texttt{SameSite=Lax}.
+  \item Archivos internos como \texttt{README.md}, \texttt{bitacora.md},
+        \texttt{server.py}, \texttt{tests/}, \texttt{db/} y \texttt{data/}
+        responden \texttt{404}.
+  \item \texttt{python -m py\_compile server.py} no reporta errores.
+  \item Renovación simulada de Let's Encrypt correcta; UFW y fail2ban activos.
+\end{itemize}
+
+% ================= 8. BITÁCORA =================
+\clearpage
+\section{Bitácora del proyecto}
+
+A continuación se reproduce la bitácora cronológica del repositorio
+(\texttt{bitacora.md}), convertida a \LaTeX{} para conservar su contenido y su
+orden. Cada entrada indica qué se hizo, por qué, qué archivos se tocaron y el
+estado del trabajo.
+
+{\small
+Registro cronológico de cambios, decisiones y avances del proyecto.\par
+Formato de cada entrada:\par
+\begin{verbatim}
+## YYYY-MM-DD --- Título breve
+- **Qué:** cambio o trabajo realizado.
+- **Por qué:** motivo o contexto.
+- **Archivos:** archivos afectados.
+- **Estado:** completado / pendiente / en progreso.
+\end{verbatim}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Creación de documentos base}
+\begin{itemize}
+\item \textbf{Qué:} se creó \texttt{CLAUDE.md} con las convenciones de trabajo del repositorio (idioma, estructura, flujo y reglas para no modificar artefactos de entrada) y se inició esta bitácora.
+\item \textbf{Por qué:} el repositorio no contenía documentación de guía ni registro de cambios; se necesita un punto de partida para documentar el trabajo futuro.
+\item \textbf{Archivos:} \texttt{CLAUDE.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Observaciones del estado inicial}
+\begin{itemize}
+\item Rama actual: \texttt{main}, sincronizada con \texttt{origin/main}.
+\item Archivos sin seguimiento (untracked) detectados antes del cambio: \texttt{Diagrama 4.png}, \texttt{Diagrama de estados.png}, \texttt{cd.png}. Se dejaron intactos.
+\item El repositorio contiene dos copias del PDF de especificación y cuatro imágenes de diagramas; aún no hay código fuente ni sistema de build.
+\item No se pudo extraer el texto del PDF con las herramientas disponibles; la descripción del proyecto se basó en los nombres de los archivos.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Reorganización como sitio estático (HTML/CSS/JS)}
+\begin{itemize}
+\item \textbf{Qué:} se definió el stack (HTML, CSS y JavaScript puro, sin frameworks ni build) y se reorganizó el repositorio:
+\begin{itemize}
+\item \texttt{index.html}: página principal con cabecera, galería de diagramas, enlaces a los PDF y footer.
+\item \texttt{css/styles.css}: estilos responsivos y del visor de imágenes.
+\item \texttt{js/main.js}: lightbox de la galería (clic, botón cerrar, clic fuera, tecla Escape) y año del footer.
+\item \texttt{assets/img/}: los cuatro diagramas, renombrados a minúsculas con guiones.
+\item \texttt{docs/}: los dos PDF, renombrados a minúsculas con guiones.
+\item \texttt{README.md}: instrucciones de uso local y despliegue en VPS con nginx.
+\item \texttt{CLAUDE.md}: actualizado con la nueva estructura, el stack y las convenciones de rutas relativas.
+\end{itemize}
+\item \textbf{Por qué:} preparar el repositorio para subirlo a GitHub y desplegarlo como sitio estático en una VPS; los nombres con espacios y paréntesis dificultan las URLs y el despliegue.
+\item \textbf{Archivos:} \texttt{index.html}, \texttt{css/styles.css}, \texttt{js/main.js}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}, más los movimientos de imágenes y PDF.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Correspondencia de nombres}
+\begin{center}\small\begin{tabular}{|l|l|}\hline
+Antes & Después \\\hline
+\texttt{diagrama.png} & \texttt{assets/img/diagrama.png} \\\hline
+\texttt{Diagrama 4.png} & \texttt{assets/img/diagrama-4.png} \\\hline
+\texttt{Diagrama de estados.png} & \texttt{assets/img/diagrama-de-estados.png} \\\hline
+\texttt{cd.png} & \texttt{assets/img/cd.png} \\\hline
+\texttt{Proyecto modelo de software.pdf} & \texttt{docs/proyecto-modelo-de-software.pdf} \\\hline
+\texttt{Proyecto modelo de software (2).pdf} & \texttt{docs/proyecto-modelo-de-software-copia.pdf} \\\hline
+\end{tabular}\end{center}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item Revisar que los textos de las tarjetas coincidan con el contenido real de cada diagrama (el PDF se extrajo más tarde; las imágenes siguen sin poder leerse con este modelo).
+\item Configurar el dominio y nginx en la VPS al desplegar.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Desarrollo del sistema completo (backend SQLite + login real)}
+\subsubsection*{Decisiones previas (según lo consultado al usuario)}
+\begin{itemize}
+\item \textbf{Persistencia:} SQLite temporal, pensado para migrar después a otro motor.
+\item \textbf{Roles:} login real (no selector de rol ni login simulado).
+\item \textbf{Instalaciones:} se autorizó instalar lo necesario, pero se eligió \textbf{no instalar nada}: Python 3 ya incluye \texttt{sqlite3}, \texttt{http.server}, \texttt{hashlib} y \texttt{secrets}. El frontend sigue siendo HTML, CSS y JavaScript puro; se agregó un backend Python estándar porque un login real y SQLite no pueden funcionar en un sitio puramente estático.
+\end{itemize}
+\subsubsection*{Lectura de la especificación}
+\begin{itemize}
+\item La herramienta de lectura no pudo abrir el PDF directamente, así que se extrajo el texto con un script temporal en Python puro (\texttt{zlib} + análisis de operadores \texttt{TJ}/\texttt{Tm}).
+\item De la especificación se obtuvieron: inventario de tres tipos de producto, ventas, apartados con pago adelantado, preventas, eventos, reporte semanal, interacciones del cliente y los permisos de cliente y encargado.
+\item Los cuatro PNG no pudieron leerse (el modelo no acepta imágenes); los títulos de la galería siguen siendo genéricos y quedan pendientes de revisión visual.
+\end{itemize}
+\subsubsection*{Backend nuevo}
+\begin{itemize}
+\item \textbf{\texttt{server.py}:} servidor HTTP con API REST, sesiones y autorización.
+\begin{itemize}
+\item Contraseñas hasheadas con PBKDF2-HMAC-SHA256 (210 000 iteraciones) y comparación con \texttt{hmac.compare\_digest}.
+\item Tokens de sesión aleatorios guardados como hash SHA-256, cookies \texttt{HttpOnly}, \texttt{SameSite=Lax}, \texttt{Max-Age} de 12 horas y \texttt{Secure} cuando nginx indica HTTPS.
+\item Comprobación de \texttt{Origin} en peticiones que modifican datos.
+\item Consultas SQL parametrizadas y verificación de permisos en cada endpoint.
+\item Encargado inicial creado automáticamente si no existe.
+\end{itemize}
+\item \textbf{\texttt{db/schema.sql}:} tablas \texttt{users}, \texttt{sessions}, \texttt{products}, \texttt{sales}, \texttt{reservations}, \texttt{presales}, \texttt{events} y \texttt{activity}, con claves foráneas e índices.
+\item Endpoints implementados: registro, login, logout, \texttt{me}, productos (alta/lista/edición), ventas (alta/lista), apartados (alta/lista/cambio de estado), preventas (alta/lista/cambio de estado), eventos (alta/lista), reporte semanal y actividad.
+\end{itemize}
+\subsubsection*{Frontend desarrollado}
+\begin{itemize}
+\item \textbf{\texttt{index.html}:} vista de acceso con pestañas login/registro y panel por rol. Cliente: resumen, inventario, mis apartados, preventas y eventos. Encargado: además productos, ventas, reportes y actividad.
+\item \textbf{\texttt{css/styles.css}:} estilos completos y responsivos (tarjetas, tablas, formularios, diálogos, badges de estado, visor de imágenes y avisos).
+\item \textbf{\texttt{js/main.js}:} controlador con \texttt{fetch}, manejo de sesión, render de tablas y tarjetas, formularios, diálogos de apartado y edición de stock, y sondeo del inventario cada 15 segundos (aproximación a "tiempo real" sin websockets).
+\end{itemize}
+\subsubsection*{Correcciones durante el desarrollo}
+\begin{itemize}
+\item \textbf{Bloqueo SQLite al apartar:} \texttt{reservation\_create} abría una segunda conexión para registrar la actividad dentro de una transacción abierta, lo que producía \texttt{database is locked}. Se cambió para insertar la actividad con la misma conexión.
+\item \textbf{Campo "tipo de producto":} se añadió la columna \texttt{categoria} a \texttt{products} (con migración automática para la base ya creada) para respetar los tres datos que la especificación pide para "otros productos".
+\item \textbf{Peticiones paralelas fallidas en el navegador:} al cargar el resumen, dos \texttt{fetch} simultáneos terminaron en \texttt{ERR\_NETWORK\_CHANGED}. Se hicieron secuenciales.
+\item \textbf{Proceso viejo en el puerto:} al reiniciar se mató el wrapper de PowerShell en vez del proceso Python; se corrigió deteniendo el PID de Python antes de relanzar.
+\end{itemize}
+\subsubsection*{Verificación}
+\begin{itemize}
+\item \textbf{\texttt{tests/test\_api.py}} (nuevo, dentro del repo): 19 comprobaciones de extremo a extremo con la biblioteca estándar. Todas pasan: sin sesión 401, registro, catálogo, permisos 403, login del encargado, alta de los tres tipos de producto, apartado, venta, eventos, preventas, reporte, actividad, cancelación con devolución de stock y logout.
+\item \textbf{Navegador integrado:} sin errores de consola tras la corrección. Se verificó el panel del encargado (9 productos, 2 apartados, 2 ventas, 2 preventas, 2 eventos, 9 registros de actividad y reporte con total \$90.00) y el del cliente (5 secciones, formularios de encargado ocultos, alta de un apartado desde el diálogo).
+\item \texttt{python -m py\_compile server.py}: sintaxis correcta.
+\end{itemize}
+\subsubsection*{Documentación y archivos}
+\begin{itemize}
+\item \textbf{\texttt{README.md}:} reescrito con arquitectura, credenciales, permisos, ejecución local, pruebas, despliegue en VPS con systemd + nginx y guía de migración de SQLite.
+\item \textbf{\texttt{CLAUDE.md}:} actualizado con el stack real, estructura, comandos y reglas de autorización en servidor.
+\item \textbf{\texttt{.gitignore}} (nuevo): ignora \texttt{\_\_pycache\_\_}, \texttt{*.pyc} y \texttt{data/*.db} para no subir la base con datos de prueba.
+\item \textbf{\texttt{tests/test\_api.py}} (nuevo): prueba repetible de la API.
+\item \textbf{\texttt{bitacora.md}:} esta entrada.
+\end{itemize}
+\subsubsection*{Archivos}
+\texttt{server.py}, \texttt{db/schema.sql}, \texttt{tests/test\_api.py}, \texttt{.gitignore}, \texttt{index.html},\par
+\texttt{css/styles.css}, \texttt{js/main.js}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}.\par
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item Cambiar la contraseña del encargado antes de exponer el sistema a Internet.
+\item Revisar visualmente los diagramas solo si se vuelven a publicar (ver entrada siguiente: ya no están en la página).
+\item Configurar dominio, HTTPS (certbot) y nginx en la VPS.
+\item Migrar SQLite a otro motor cuando se requiera acceso multiusuario compartido.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Descripción del sistema y corrección de alineación}
+\begin{itemize}
+\item \textbf{Qué:}
+\begin{itemize}
+\item Se sustituyó la sección "Diagramas del modelo" por una sección "El sistema" con una introducción breve y seis tarjetas de comodidades (existencias, apartados, calendario, ventas y reportes, acceso por rol e historial de actividad).
+\item Se eliminaron el visor de imágenes (lightbox), sus estilos y su lógica en JavaScript. Los PNG se conservan en \texttt{assets/img/} como referencia, pero ya no se publican.
+\item Se cambió el enlace de la cabecera de "Diagramas" a "El sistema" (\texttt{\#sistema}).
+\item Se corrigió el layout: \texttt{.panel-tabs} tenía \texttt{margin: 0}, lo que anulaba el centrado del contenedor y dejaba las pestañas pegadas al borde izquierdo. Ahora se centran con \texttt{margin-inline: auto}, \texttt{justify-content: center} y \texttt{flex-wrap}.
+\item Se amplió el margen lateral del contenedor (de 2rem a 3rem) y se añadió padding interior a \texttt{.hero}, \texttt{.panel} y \texttt{.section--sistema} para que el contenido no quede junto al borde.
+\item Se actualizaron \texttt{README.md}, \texttt{CLAUDE.md} y esta bitácora.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió reemplazar los diagramas por una descripción del sistema y sus comodidades, y corregir que resumen, inventario y demás apartados aparecieran demasiado pegados a la izquierda.
+\item \textbf{Archivos:} \texttt{index.html}, \texttt{css/styles.css}, \texttt{js/main.js}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación en navegador}
+\begin{itemize}
+\item Sin errores de consola tras recargar la página.
+\item \texttt{\#sistema} presente con 6 tarjetas; no quedan elementos \texttt{.gallery-item} ni \texttt{\#lightbox}.
+\item \texttt{\#panel-tabs} ahora está en \texttt{left: 24px}, alineado con el resto de secciones y con \texttt{justify-content: center}.
+\item \texttt{\#panel-resumen} mantiene \texttt{left: 24px} y añade \textasciitilde{}27 px de padding interior.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Estilo visual Pokémon/TCG}
+\begin{itemize}
+\item \textbf{Qué:} se adoptó la paleta indicada por el usuario y se aplicó en \texttt{css/styles.css}:
+\begin{itemize}
+\item Azul \texttt{\#2563EB} como color principal (marca, cabecera, enlaces, pestañas activas, estados correctos y tonos suaves para badges).
+\item Amarillo \texttt{\#FACC15} para botones principales, borde superior de la tarjeta de acceso y subrayado decorativo de los títulos de sección.
+\item Rojo \texttt{\#EF4444} \textbf{solo} para errores, alertas, ofertas y estados cancelados/agotados.
+\item Blanco \texttt{\#FFFFFF} en superficies y gris oscuro \texttt{\#111827} en texto y avisos.
+\item Se eliminaron los verdes y ámbar anteriores: los estados "correcto/pendiente" ahora usan azul y amarillo suaves, y "cancelado/agotado" usa rojo suave.
+\item Se añadió la sección \textbf{Estilo visual (TCG / Pokémon)} a \texttt{CLAUDE.md} con la paleta y la regla de no combinar los tres colores fuertes a la vez.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió un estilo más llamativo y juvenil, con azul principal, amarillo en botones y rojo reservado para alertas/ofertas.
+\item \textbf{Archivos:} \texttt{css/styles.css}, \texttt{CLAUDE.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación en navegador}
+\begin{itemize}
+\item Sin errores de consola tras recargar la página.
+\item Valores calculados: marca \texttt{rgb(37, 99, 235)}, botón principal \texttt{rgb(250, 204, 21)} con texto \texttt{rgb(17, 24, 39)}, borde superior de cabecera azul y subrayado de títulos amarillo.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Tema oscuro de tienda de cartas}
+\begin{itemize}
+\item \textbf{Qué:} se transformó la interfaz en un tema oscuro sin romper la paleta TCG:
+\begin{itemize}
+\item Fondo base gris oscuro \texttt{\#111827} con dos degradados radiales muy suaves (azul y un toque amarillo) que dan profundidad sin competir con el contenido.
+\item Superficies elevadas \texttt{\#1B2434} / \texttt{\#162032}, textos claros \texttt{\#F8FAFC}, bordes \texttt{\#2B374A} y \texttt{color-scheme: dark} para que selects y diálogos nativos también sean oscuros.
+\item Azul \texttt{\#2563EB} sigue siendo principal: cabecera, marca, pestaña activa, enlaces, precios, estados correctos y borde superior de tarjetas y estadísticas.
+\item Amarillo \texttt{\#FACC15} sigue en botones principales (con texto oscuro \texttt{\#111827} para contraste), borde de la tarjeta de acceso y subrayados.
+\item Rojo \texttt{\#EF4444} queda exclusivamente en errores, avisos y estados cancelados/agotados.
+\item Se añadió un pequeño marco de carta TCG junto a la marca y un leve brillo azul al pasar el cursor por las tarjetas de producto, para reforzar la sensación de tienda de cartas sin usar imágenes nuevas.
+\item Se ajustaron campos, tablas, diálogos y avisos al fondo oscuro (incluido el toast de error en rojo con texto blanco).
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió un tema un poco oscuro pero que conservara las indicaciones anteriores y se sintiera como estar dentro de una tienda de cartas Pokémon.
+\item \textbf{Archivos:} \texttt{css/styles.css}, \texttt{CLAUDE.md}, \texttt{README.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación en navegador}
+\begin{itemize}
+\item Sin errores de consola al recargar y al navegar por los paneles.
+\item Valores calculados: esquema \texttt{dark}, fondo de cabecera \texttt{rgba(17, 24, 39, 0.92)}, botón principal amarillo \texttt{rgb(250, 204, 21)} con texto \texttt{rgb(17, 24, 39)}, campos \texttt{rgb(14, 23, 39)} con texto claro, pestaña activa azul, tablas y diálogos con fondo oscuro.
+\item No se pudo inspeccionar una captura de pantalla porque este modelo no acepta imágenes; la comprobación se hizo con estilos calculados y consola del navegador.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Temas por rol: encargado oscuro / cliente Centro Pokémon}
+\begin{itemize}
+\item \textbf{Qué:} se hizo que el tema dependa del rol con el atributo \texttt{data-theme} en \texttt{\textless{}html\textgreater{}}:
+\begin{itemize}
+\item \texttt{oscuro} para el encargado y la pantalla de acceso: se conserva el tema de la entrada anterior (fondo \texttt{\#111827}, azul principal, marco de carta TCG).
+\item \texttt{clinica} para el cliente: tema claro tipo Centro Pokémon con fondo \texttt{\#F6F8FB}, superficies blancas, texto \texttt{\#111827}, \texttt{color-scheme: light}, cruz blanca sobre cuadro rojo en la marca, bordes de tarjeta rojos suaves y degradado de fondo rojo muy tenue.
+\item El amarillo \texttt{\#FACC15} sigue en los botones principales de ambos temas (con texto oscuro). Para no confundir estados correctos con errores, en \texttt{clinica} los badges "confirmado/abierta" y el stock disponible usan azul suave (\texttt{\#E0E7FF} + \texttt{\#1D4ED8}).
+\item \texttt{js/main.js} aplica el tema en \texttt{showApp(user.rol)} y lo guarda en \texttt{localStorage}; \texttt{showLogin()} vuelve al tema oscuro. \texttt{index.html} lee el valor guardado en un script pequeño del \texttt{\textless{}head\textgreater{}} para evitar el parpadeo al recargar.
+\item Se extrajeron a variables (\texttt{--header-bg}, \texttt{--bg-glow}, \texttt{--bg-glow-2}, \texttt{--card-border-accent}, \texttt{--card-hover-shadow}) los colores que antes estaban fijos, para que cada tema pueda redefinirlos sin duplicar reglas.
+\item Se actualizaron \texttt{CLAUDE.md}, \texttt{README.md} y esta bitácora con la regla por rol.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió que el encargado mantuviera el tema oscuro y que el cliente común tuviera un tema de color parecido al de los hospitales Pokémon, sin perder la paleta TCG acordada.
+\item \textbf{Archivos:} \texttt{css/styles.css}, \texttt{js/main.js}, \texttt{index.html}, \texttt{CLAUDE.md}, \texttt{README.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación en navegador}
+\begin{itemize}
+\item Encargado: \texttt{data-theme="oscuro"}, esquema \texttt{dark}, cabecera \texttt{rgba(17, 24, 39, 0.92)}, marca azul claro y botón amarillo.
+\item Cliente recién registrado: \texttt{data-theme="clinica"}, esquema \texttt{light}, cabecera blanca, marca roja con cruz blanca, botón amarillo y stock disponible en azul suave.
+\item Al recargar con sesión de cliente se mantiene \texttt{clinica}; al cerrar sesión vuelve a \texttt{oscuro} y al entrar como encargado se restaura \texttt{oscuro}.
+\item Sin errores de consola en las comprobaciones finales.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-11-26 --- Fondo crema rosado e icono de cartas para el cliente}
+\begin{itemize}
+\item \textbf{Qué:}
+\begin{itemize}
+\item El tema \texttt{clinica} pasa a tener fondo crema rosado \texttt{\#FFF6F2} (antes \texttt{\#F6F8FB}), superficies \texttt{\#FFFDFB} / \texttt{\#FFF0F2}, bordes rosados y texto secundario cálido.
+\item Se añadió un tercer degradado de fondo (\texttt{--bg-glow-3}) y se cambiaron los existentes a rosa \texttt{rgba(244, 114, 182, 0.2)}, rojo suave y amarillo suave para dar más color sin saturar ni usar los tres colores fuertes a la vez.
+\item Se reemplazó la cruz blanca sobre cuadro rojo de la marca por un icono de **tres cartas abanicadas**, hecho solo con CSS (\texttt{index.html} añade \texttt{.brand-icon} con tres \texttt{\textless{}i\textgreater{}}), con una curva inferior que sugiere la mano que las sostiene. El marco de carta del tema oscuro se mantiene intacto: el icono nuevo solo se muestra en \texttt{clinica}.
+\item Se actualizaron \texttt{CLAUDE.md}, \texttt{README.md} y esta bitácora.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió un fondo crema clarito algo rosado con más color y que el cuadro con cruz se cambiara por cartas como si se sostuvieran con la mano.
+\item \textbf{Archivos:} \texttt{index.html}, \texttt{css/styles.css}, \texttt{CLAUDE.md}, \texttt{README.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación en navegador}
+\begin{itemize}
+\item Cliente: fondo calculado \texttt{rgb(255, 246, 242)}, degradados rosa/rojo/amarillo presentes, icono visible con tres cartas rotadas \texttt{-20\textdegree{}}, \texttt{0\textdegree{}} y \texttt{20\textdegree{}} y bordes superiores rojos; botón principal amarillo.
+\item Encargado: se mantiene el tema oscuro; el icono nuevo no se muestra y sigue el marco de carta azul original.
+\item Tras recargar con sesión de cliente se conserva \texttt{clinica} y no hay errores de consola. La comprobación visual directa no fue posible porque este modelo no acepta imágenes.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Se retoma el registro obligatorio en la bitácora}
+\begin{itemize}
+\item \textbf{Qué:} se acordó volver a registrar en esta bitácora todo cambio o trabajo relevante que se realice de ahora en adelante: código, configuración, documentación, pruebas y verificaciones.
+\item \textbf{Por qué:} el usuario pidió explícitamente que todo lo que se haga quede registrado nuevamente en la bitácora.
+\item \textbf{Archivos:} \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Alcance}
+\begin{itemize}
+\item Aplica a los cambios y tareas del proyecto dentro de \texttt{C:\textbackslash\{\}ModeloDeSoftware}.
+\item Los trabajos externos al repositorio se registrarán solo si el usuario lo indica, para no mezclar entregables académicos o ajustes de otros programas con la bitácora del proyecto.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Rediseño visual oscuro tipo THE WARP ZONE}
+\begin{itemize}
+\item \textbf{Qué:} se rediseñó la interfaz completa (acceso, panel del encargado y tienda del cliente) con un estilo oscuro inspirado en las capturas de THE WARP ZONE, **conservando el backend Python** y el tema claro \texttt{clinica}.
+\begin{itemize}
+\item \texttt{css/styles.css}: nueva paleta oscura (fondo \texttt{\#0D0D0D}, superficies \texttt{\#151517} / \texttt{\#1B1B1E}, barra superior morada \texttt{\#0A0412}, botones blancos), fondos con brillos morados, tarjetas de producto con portada generada, tablas y formularios afinados.
+\item \texttt{index.html}: cabecera con franja superior y marca de dos líneas, botón de tema; inicio de sesión convertido en portada de tienda (hero, etiquetas y tarjeta de acceso); hero del panel con tarjetas TCG decorativas; panel del encargado con \textbf{sidebar + área de contenido}; botones de acceso rápido a catálogo y preventas; chips de filtro por tipo en el catálogo. Los formularios de acceso usan \texttt{method="post"} para que una falla de JavaScript no exponga la contraseña en la URL.
+\item \texttt{js/main.js}: renderizado de portadas de producto, precios con separador de miles, hero distinto según el rol, botón para alternar tema y preferencia guardada por rol (\texttt{tienda-tema-\textless{}rol\textgreater{}}), manteniendo el tema por defecto (\texttt{oscuro} para encargado y acceso, \texttt{clinica} para cliente). El hero del resumen ahora se oculta al cambiar de sección, como el resto de paneles.
+\item \texttt{server.py}: los archivos estáticos envían \texttt{Cache-Control: no-cache} para que el navegador no muestre CSS/JS viejos tras una actualización.
+\item \texttt{README.md} y \texttt{CLAUDE.md}: se actualizó la descripción de los temas y la paleta.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió aplicar el estilo de las capturas a toda la aplicación, manteniendo los dos temas y la funcionalidad actual.
+\item \textbf{Archivos:} \texttt{index.html}, \texttt{css/styles.css}, \texttt{js/main.js}, \texttt{server.py}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado.
+\end{itemize}
+\subsubsection*{Verificación}
+\begin{itemize}
+\item \texttt{python -m py\_compile server.py}: sin errores.
+\item \texttt{python tests/test\_api.py} con el servidor activo: todas las comprobaciones pasaron.
+\item En navegador (1000 $\times$ 700): sin errores de consola ni desbordamiento horizontal.
+\begin{itemize}
+\item Encargado: sidebar de 250 px, hero y estadísticas en rejilla (3 columnas, 5 indicadores), los 9 paneles cargan con sus tablas y el tema por defecto es \texttt{oscuro}. Los chips de tipo filtran el catálogo (Todo, Sellado, Cartas sueltas, Otros).
+\item Cliente: tema por defecto \texttt{clinica} (fondo calculado \texttt{rgb(255, 246, 242)}), tarjetas de producto con su portada y botón de apartado cuando hay existencias.
+\item Botón de tema: alterna \texttt{oscuro} $\leftrightarrow$ \texttt{clinica}, actualiza su etiqueta y guarda la elección por rol sin afectar al otro rol.
+\end{itemize}
+\item No se pudo revisar la apariencia por captura porque este modelo no acepta imágenes; la comprobación fue por geometría y estilos calculados.
+\end{itemize}
+\subsubsection*{Pendiente}
+\begin{itemize}
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Despliegue en servidor Clouding con nginx}
+\begin{itemize}
+\item \textbf{Qué:} se publicó el sistema en el servidor de Clouding (Ubuntu 22.04, Python 3.10) sin dominio, usando la IP y nginx como proxy inverso.
+\begin{itemize}
+\item Se creó el usuario de servicio \texttt{tienda} (sin login) y se instaló la app en \texttt{/var/www/tienda-cartas}.
+\item \texttt{server.py}: el host de escucha ahora se toma de la variable \texttt{HOST} (por defecto \texttt{0.0.0.0}); en producción el servicio usa \texttt{HOST=127.0.0.1} y \texttt{PORT=8000}.
+\item Servicio systemd \texttt{tienda-cartas.service} con \texttt{Restart=always}, \texttt{NoNewPrivileges}, \texttt{PrivateTmp} y \texttt{ProtectSystem=full}.
+\item nginx: sitio \texttt{tienda-cartas} como \texttt{default\_server} en el puerto 80, proxy a \texttt{127.0.0.1:8000} y cabecera \texttt{X-Forwarded-Proto}. Se deshabilitó el sitio \texttt{default} de Ubuntu (el archivo sigue en \texttt{sites-available}).
+\item \texttt{index.html}: se eliminó la ayuda con las credenciales del encargado del HTML para que no queden expuestas en el servidor público (siguen documentadas en \texttt{README.md}).
+\item \texttt{README.md}: instrucciones de despliegue actualizadas (usuario de servicio, \texttt{HOST}, \texttt{server\_name \_} para acceso por IP).
+\end{itemize}
+\item \textbf{Por qué:} publicar el sistema en el servidor del usuario, que ya tenía nginx instalado, manteniendo el backend Python y sin depender de un dominio.
+\item \textbf{Archivos:} \texttt{server.py}, \texttt{README.md}, \texttt{index.html}, \texttt{bitacora.md} (además de los archivos del rediseño que se desplegaron).
+\item \textbf{Estado:} completado.
+\item \textbf{Verificación:} servicio \texttt{active}; \texttt{http://\textless{}IP\textgreater{}/} responde 200, \texttt{/api/auth/me} 401 sin sesión, login de encargado 200 a través de nginx, CSS 200, consola del navegador sin errores propios y base de datos nueva sin productos.
+\item \textbf{Pendiente:} configurar dominio y HTTPS con certbot; mientras no haya HTTPS, el acceso viaja por HTTP. En esta etapa la contraseña seguía siendo la de \texttt{README.md} (se cambió en el endurecimiento posterior).
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Endurecimiento de seguridad y HTTPS}
+\begin{itemize}
+\item \textbf{Qué:} se aseguró la instancia pública sin cambiar el stack.
+\begin{itemize}
+\item HTTPS real con Let's Encrypt para \texttt{46-183-114-65.sslip.io} (alias DNS gratuito que apunta a la IP), redirección de HTTP a HTTPS para el dominio y para la IP, y renovación automática con \texttt{certbot.timer} (simulación de renovación correcta).
+\item nginx: \texttt{server\_tokens off}, HSTS, CSP (sin scripts inline), \texttt{Permissions-Policy} y límite de intentos en \texttt{/api/auth/login} y \texttt{/api/auth/register} (respuesta 429).
+\item \texttt{js/theme-init.js}: el script de tema salió del HTML para poder aplicar una CSP estricta (\texttt{script-src 'self'}).
+\item \texttt{server.py}: \texttt{\_serve\_static} pasó a una \textbf{lista blanca}; solo se publican \texttt{index.html}, \texttt{css/}, \texttt{js/}, \texttt{docs/} y \texttt{assets/}. \texttt{README.md}, \texttt{bitacora.md}, \texttt{CLAUDE.md}, \texttt{server.py}, \texttt{tests/}, \texttt{db/} y \texttt{data/} responden 404.
+\item Contraseña del encargado cambiada por una fuerte y sesiones abiertas invalidadas (la contraseña no se registra aquí; se entregó por el chat).
+\item Permisos: \texttt{data/} en \texttt{700} y \texttt{tienda.db} en \texttt{600}.
+\item UFW activo con solo 22/80/443; fail2ban para SSH (1 hora tras 5 fallos).
+\item \texttt{README.md} y \texttt{CLAUDE.md} actualizados con la sección de seguridad y la lista blanca.
+\end{itemize}
+\item \textbf{Por qué:} el sitio quedó público en internet y necesitaba cifrado, contraseña fuerte, protección ante fuerza bruta y no exponer archivos internos.
+\item \textbf{Archivos:} \texttt{server.py}, \texttt{index.html}, \texttt{js/theme-init.js}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}; configuración del servidor (\texttt{/etc/nginx}, systemd, UFW, fail2ban).
+\item \textbf{Estado:} completado.
+\item \textbf{Verificación:} HTTPS 200 con certificado válido; HTTP$\rightarrow$HTTPS 301 por dominio y por IP; login con la contraseña nueva 200 y con \texttt{la contraseña anterior} 401; cookie \texttt{Secure}, \texttt{HttpOnly} y \texttt{SameSite=Lax}; archivos internos 404; renovación simulada correcta; UFW y fail2ban activos; navegador sin errores de CSP y con los 9 paneles y el cambio de tema funcionando. \texttt{py\_compile} correcto.
+\item \textbf{Pendiente:} sustituir el alias \texttt{sslip.io} por un dominio propio cuando exista, y pasar SSH a clave pública para desactivar la contraseña de \texttt{root}.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Dominio de Clouding y certificado ampliado}
+\begin{itemize}
+\item \textbf{Qué:} el VPS tiene un nombre DNS propio de Clouding, \texttt{d68ae294-fb9a-4f84-96a0-6ffea9040ca7.clouding.host}, que antes devolvía 404 porque nginx solo conocía el alias \texttt{sslip.io}.
+\begin{itemize}
+\item Se añadió el nombre de Clouding a los dos bloques de nginx (HTTP y HTTPS) y se mantuvo \texttt{sslip.io} como alias. La IP directa redirige al dominio de Clouding.
+\item Se amplió el certificado de Let's Encrypt (\texttt{certbot --nginx --expand}) para que cubra ambos nombres; renovación automática simulada correctamente.
+\item \texttt{README.md} actualizado con los dos nombres del certificado.
+\end{itemize}
+\item \textbf{Por qué:} el usuario entra por el nombre que Clouding asigna al VPS y recibía 404.
+\item \textbf{Archivos:} \texttt{README.md}, \texttt{bitacora.md}; configuración de nginx y certificado en el servidor.
+\item \textbf{Estado:} completado.
+\item \textbf{Verificación:} \texttt{https://d68ae294-fb9a-4f84-96a0-6ffea9040ca7.clouding.host/} responde 200 con certificado válido; HTTP$\rightarrow$HTTPS 301 para ambos nombres y para la IP; login 200 en el dominio nuevo; navegador con tema oscuro, 9 paneles y sin errores de CSP; \texttt{certbot renew --dry-run} correcto.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+\par\medskip\noindent\rule{\linewidth}{0.4pt}\medskip
+\subsection*{2026-12-01 --- Reporte técnico en LaTeX}
+\begin{itemize}
+\item \textbf{Qué:} se creó \texttt{informe/reporte.tex}, un documento en LaTeX con:
+\begin{itemize}
+\item portada, resumen ejecutivo e índice;
+\item introducción, objetivos, alcance y definiciones;
+\item arquitectura, estructura del repositorio y flujo de una petición;
+\item modelo de datos (tablas, relaciones y reglas de negocio);
+\item los cuatro diagramas de \texttt{assets/img/} (\texttt{diagrama.png}, \texttt{diagrama-4.png}, \texttt{diagrama-de-estados.png} y \texttt{cd.png});
+\item funcionamiento de la página: acceso y sesiones, matriz de permisos, paneles por rol, catálogo, operaciones principales, temas y API REST;
+\item seguridad y despliegue, pruebas y verificación;
+\item la bitácora completa convertida de Markdown a LaTeX;
+\item estado actual, pendientes y conclusiones.
+\item \texttt{README.md} y \texttt{CLAUDE.md}: se añadió \texttt{informe/} a la estructura y las instrucciones para compilar con \texttt{pdflatex}.
+\end{itemize}
+\item \textbf{Por qué:} el usuario pidió un reporte en LaTeX que reuniera los diagramas, la bitácora y la explicación de cómo funciona la página.
+\item \textbf{Archivos:} \texttt{informe/reporte.tex}, \texttt{informe/reporte.pdf}, \texttt{README.md}, \texttt{CLAUDE.md}, \texttt{bitacora.md}.
+\item \textbf{Estado:} completado. El reporte se compiló con MiKTeX 25.12 y \texttt{pdflatex} (dos pasadas para el índice): 27 páginas, sin errores ni desbordes.
+\item \textbf{Verificación:} el \texttt{.tex} incluye las cuatro figuras; se comprobaron el balance de entornos, listas y llaves, la ausencia de caracteres Unicode no soportados y que no contiene credenciales. El PDF se generó correctamente con \texttt{pdflatex -interaction=nonstopmode -halt-on-error}.
+\item \textbf{Privacidad:} \texttt{informe/} no está en la lista blanca de archivos estáticos, por lo que el reporte no se publica en la web.
+\item No se realizaron \texttt{commit} ni \texttt{push}.
+\end{itemize}
+
+}
+
+% ================= 9. CONCLUSIONES =================
+\clearpage
+\section{Estado actual y conclusiones}
+
+El sistema está desplegado y operativo en
+\url{https://d68ae294-fb9a-4f84-96a0-6ffea9040ca7.clouding.host/}, con HTTPS,
+contraseña fuerte, firewall, fail2ban y una API protegida por rol. La base de
+producción contiene únicamente el usuario encargado y ningún producto de prueba.
+
+La arquitectura mantiene una separación clara: el frontend se ocupa de la
+presentación y de la interacción; el backend concentra validación, autorización,
+persistencia y seguridad. Esa separación permite cambiar la interfaz o migrar
+SQLite a otro motor sin reescribir la lógica de negocio.
+
+\subsection*{Trabajo pendiente}
+
+\begin{itemize}
+  \item Sustituir el alias de Clouding o \texttt{sslip.io} por un dominio propio
+        cuando exista; el certificado se amplía con certbot.
+  \item Pasar el acceso SSH a clave pública y desactivar la contraseña de
+        \texttt{root}.
+  \item Programar copias de seguridad periódicas de \texttt{tienda.db}.
+  \item Migrar SQLite a un motor con mejor concurrencia si la tienda crece.
+  \item Mantener actualizados el sistema operativo y las dependencias del
+        servidor.
+\end{itemize}
+
+\subsection*{Conclusión}
+
+El proyecto cumple el alcance de la especificación con un stack mínimo, sin
+dependencias externas y con controles de seguridad adecuados para una instancia
+pública. La bitácora y este reporte dejan trazabilidad del diseño, la
+implementación, las pruebas y el despliegue.
+
+\end{document}
