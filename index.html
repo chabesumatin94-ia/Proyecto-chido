@@ -1,0 +1,397 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Sistema de administración para tienda de cartas: inventario, ventas, apartados, preventas y eventos.">
+  <title>Tienda de Cartas | Sistema de administración</title>
+  <script src="js/theme-init.js"></script>
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <div class="top-strip">
+      <div class="container top-strip__inner">
+        <span>TCG · Pokémon · Yu-Gi-Oh! · One Piece</span>
+        <span class="top-strip__right">Preventas abiertas · Envíos a todo el país</span>
+      </div>
+    </div>
+    <div class="container header-inner">
+      <a class="brand" href="#inicio">
+        <span class="brand-icon" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="brand-copy">
+          <strong>Tienda de Cartas</strong>
+          <small>TCG · Coleccionables</small>
+        </span>
+      </a>
+      <nav class="nav-list" id="nav-principal" aria-label="Navegación principal" hidden>
+        <a href="#panel-resumen" data-ir="resumen">Resumen</a>
+        <a href="#panel-catalogo" data-ir="catalogo">Catálogo</a>
+        <a href="#sistema">El sistema</a>
+      </nav>
+      <div class="header-actions">
+        <button class="theme-toggle" id="btn-tema" type="button" aria-label="Cambiar tema">Tema claro</button>
+        <div class="session" id="session" hidden>
+          <span id="usuario-nombre" class="session__name"></span>
+          <span id="usuario-rol" class="badge"></span>
+          <button class="link-button" id="btn-logout" type="button">Salir</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main id="inicio">
+    <!-- Acceso -->
+    <section id="vista-login" class="login-wrap container">
+      <div class="login-hero">
+        <p class="eyebrow">Cartas TCG · Sellado · Preventas</p>
+        <h1>Tu próxima carta está aquí.</h1>
+        <p class="login-hero__text">
+          Explora el inventario, aparta tus preventas y paga al recogerlas.
+          Todo el catálogo de la tienda en un solo lugar.
+        </p>
+        <ul class="login-points">
+          <li>Inventario actualizado en tiempo real</li>
+          <li>Apartados con pago adelantado</li>
+          <li>Preventas y eventos de la tienda</li>
+        </ul>
+        <div class="login-tags" aria-hidden="true">
+          <span>Cartas TCG</span>
+          <span>Sellado</span>
+          <span>Preventas</span>
+        </div>
+      </div>
+
+      <div class="login-card">
+        <p class="eyebrow">Acceso</p>
+        <h2>Entrar a tu cuenta</h2>
+        <p class="muted login-card__intro">Consulta tus apartados, preventas y compras.</p>
+
+        <div class="tabs" role="tablist" aria-label="Acceso">
+          <button class="tab is-active" type="button" data-auth="login" role="tab" aria-selected="true">Iniciar sesión</button>
+          <button class="tab" type="button" data-auth="register" role="tab" aria-selected="false">Crear perfil</button>
+        </div>
+
+        <form id="form-login" class="stack" method="post" novalidate>
+          <label>Correo
+            <input type="email" name="email" autocomplete="username" required>
+          </label>
+          <label>Contraseña
+            <input type="password" name="password" autocomplete="current-password" required>
+          </label>
+          <button class="button button--primary" type="submit">Entrar</button>
+        </form>
+
+        <form id="form-register" class="stack" method="post" novalidate hidden>
+          <label>Nombre
+            <input type="text" name="nombre" autocomplete="name" maxlength="100" required>
+          </label>
+          <label>Correo
+            <input type="email" name="email" autocomplete="username" required>
+          </label>
+          <label>Contraseña (mínimo 8 caracteres)
+            <input type="password" name="password" autocomplete="new-password" minlength="8" required>
+          </label>
+          <button class="button button--primary" type="submit">Crear perfil de cliente</button>
+        </form>
+
+        <p class="form-error" id="auth-error" role="alert" hidden></p>
+      </div>
+    </section>
+
+    <!-- Aplicación -->
+    <div id="vista-app" hidden>
+      <div class="app-layout">
+        <nav class="panel-tabs" id="panel-tabs" aria-label="Secciones del panel"></nav>
+
+        <div class="app-main">
+          <section id="panel-resumen" class="hero hero--app">
+            <div class="hero-copy">
+              <p class="eyebrow" id="hero-eyebrow">Panel de control</p>
+              <h1 id="hero-titulo">Hola, <span id="saludo-nombre">bienvenido</span></h1>
+              <p class="hero-text" id="hero-texto">Existencias y calendario actualizados del sistema.</p>
+              <div class="hero-actions">
+                <button class="button button--primary" type="button" data-panel="catalogo">Ver catálogo</button>
+                <button class="button button--secondary" type="button" data-panel="preventas">Ver preventas</button>
+              </div>
+            </div>
+            <div class="hero-art" aria-hidden="true">
+              <span class="hero-card hero-card--1"></span>
+              <span class="hero-card hero-card--2"></span>
+              <span class="hero-card hero-card--3"></span>
+            </div>
+            <div class="stats" id="stats"></div>
+          </section>
+
+      <section class="panel container" id="panel-catalogo" hidden>
+        <div class="section-heading">
+          <h2>Inventario disponible</h2>
+          <p>Consulta existencias en tiempo real. Se actualiza cada 15 segundos.</p>
+        </div>
+        <div class="chips" id="chips-tipo" role="group" aria-label="Filtrar por tipo de producto">
+          <button class="chip is-active" type="button" data-tipo="" aria-pressed="true">Todo</button>
+          <button class="chip" type="button" data-tipo="cerrado" aria-pressed="false">Sellado</button>
+          <button class="chip" type="button" data-tipo="suelta" aria-pressed="false">Cartas sueltas</button>
+          <button class="chip" type="button" data-tipo="otro" aria-pressed="false">Otros</button>
+        </div>
+        <div class="toolbar">
+          <label>Buscar
+            <input type="search" id="filtro-busqueda" placeholder="Nombre, juego o set">
+          </label>
+          <label>Tipo
+            <select id="filtro-tipo">
+              <option value="">Todos</option>
+              <option value="cerrado">Productos cerrados</option>
+              <option value="suelta">Cartas sueltas</option>
+              <option value="otro">Otros productos</option>
+            </select>
+          </label>
+          <button class="button button--secondary" id="btn-recargar" type="button">Actualizar</button>
+        </div>
+        <div class="cards" id="lista-productos"></div>
+      </section>
+
+      <section class="panel container" id="panel-apartados" hidden>
+        <div class="section-heading">
+          <h2>Apartados</h2>
+          <p id="apartados-desc">Reservas con pago adelantado.</p>
+        </div>
+        <button class="button button--primary" id="btn-nuevo-apartado" type="button" hidden>Nuevo apartado</button>
+        <div class="table-wrap" id="lista-apartados"></div>
+      </section>
+
+      <section class="panel container" id="panel-preventas" hidden>
+        <div class="section-heading">
+          <h2>Calendario de preventas</h2>
+          <p>Productos que llegan próximamente a la tienda.</p>
+        </div>
+        <form id="form-preventa" class="form-grid" hidden>
+          <label>Nombre del producto<input name="nombre" maxlength="160" required></label>
+          <label>Tipo de juego<input name="tipo_juego" maxlength="100"></label>
+          <label>Set<input name="set_name" maxlength="100"></label>
+          <label>Fecha de llegada<input type="date" name="fecha_llegada" required></label>
+          <label>Precio de preventa<input type="number" name="precio_preventa" min="0" step="0.01" required></label>
+          <button class="button button--primary" type="submit">Registrar preventa</button>
+        </form>
+        <div class="table-wrap" id="lista-preventas"></div>
+      </section>
+
+      <section class="panel container" id="panel-eventos" hidden>
+        <div class="section-heading">
+          <h2>Eventos</h2>
+          <p>Torneos, lanzamientos y otras actividades de la tienda.</p>
+        </div>
+        <form id="form-evento" class="form-grid" hidden>
+          <label>Nombre<input name="nombre" maxlength="160" required></label>
+          <label>Fecha<input type="date" name="fecha" required></label>
+          <label>Lugar<input name="lugar" maxlength="160"></label>
+          <label class="full">Descripción<textarea name="descripcion" maxlength="400" rows="2"></textarea></label>
+          <button class="button button--primary" type="submit">Organizar evento</button>
+        </form>
+        <div class="table-wrap" id="lista-eventos"></div>
+      </section>
+
+      <section class="panel container" id="panel-productos" hidden>
+        <div class="section-heading">
+          <h2>Registro de productos</h2>
+          <p>Cada tipo se registra con los datos que indica la especificación.</p>
+        </div>
+        <form id="form-producto" class="form-grid">
+          <label>Tipo de producto
+            <select name="tipo" id="producto-tipo">
+              <option value="cerrado">Producto cerrado</option>
+              <option value="suelta">Carta suelta</option>
+              <option value="otro">Otro producto</option>
+            </select>
+          </label>
+          <label>Nombre<input name="nombre" maxlength="160" required></label>
+          <label>Imagen (ruta o URL, opcional)<input name="imagen" maxlength="300" placeholder="assets/img/productos/mi-carta.png"></label>
+
+          <label class="campo-dinamico" data-tipo="cerrado suelta">Tipo de juego<input name="tipo_juego" maxlength="100"></label>
+          <label class="campo-dinamico" data-tipo="cerrado suelta">Set<input name="set_name" maxlength="100"></label>
+          <label class="campo-dinamico" data-tipo="suelta">Rareza<input name="rareza" maxlength="40"></label>
+          <label class="campo-dinamico" data-tipo="suelta">Condición<input name="condicion" maxlength="40" placeholder="NM, LP, MP..."></label>
+          <label class="campo-dinamico" data-tipo="otro">Tipo (figura, tapete, dados...)<input name="tipo_producto" maxlength="80"></label>
+          <label class="campo-dinamico" data-tipo="cerrado">Precio de preventa<input type="number" name="precio_preventa" min="0" step="0.01"></label>
+          <label>Precio de venta<input type="number" name="precio_venta" min="0" step="0.01" required></label>
+          <label>Cantidad<input type="number" name="cantidad" min="0" step="1" value="0" required></label>
+          <button class="button button--primary" type="submit">Registrar producto</button>
+        </form>
+        <div class="table-wrap" id="lista-admin-productos"></div>
+      </section>
+
+      <section class="panel container" id="panel-ventas" hidden>
+        <div class="section-heading">
+          <h2>Registro de ventas</h2>
+          <p>Las ventas descuentan existencias automáticamente.</p>
+        </div>
+        <form id="form-venta" class="form-grid">
+          <label>Producto<select name="producto_id" id="venta-producto"></select></label>
+          <label>Cantidad<input type="number" name="cantidad" min="1" step="1" value="1" required></label>
+          <label>Precio unitario (opcional)<input type="number" name="precio_unit" min="0" step="0.01" placeholder="Usa el precio de venta"></label>
+          <button class="button button--primary" type="submit">Registrar venta</button>
+        </form>
+        <div class="table-wrap" id="lista-ventas"></div>
+      </section>
+
+      <section class="panel container" id="panel-reportes" hidden>
+        <div class="section-heading">
+          <h2>Reporte semanal de ventas</h2>
+          <p>Últimos 7 días.</p>
+        </div>
+        <div class="stats" id="reporte-resumen"></div>
+        <div class="table-wrap" id="reporte-dias"></div>
+        <h3>Productos más vendidos</h3>
+        <div class="table-wrap" id="reporte-top"></div>
+      </section>
+
+      <section class="panel container" id="panel-actividad" hidden>
+        <div class="section-heading">
+          <h2>Actividad de los clientes</h2>
+          <p>Interacciones registradas con el sistema.</p>
+        </div>
+        <div class="table-wrap" id="lista-actividad"></div>
+      </section>
+        </div><!-- /app-main -->
+      </div><!-- /app-layout -->
+    </div>
+
+    <!-- Descripción del sistema -->
+    <section id="sistema" class="section section--sistema container">
+      <div class="section-heading">
+        <h2>El sistema</h2>
+        <p>Un solo lugar para saber qué hay, qué se vendió y qué viene.</p>
+      </div>
+      <p class="sistema-intro">
+        Esta aplicación reúne el inventario de la tienda, las ventas, los apartados con
+        pago adelantado y el calendario de preventas y eventos. El encargado mantiene
+        los datos al día y los clientes consultan la disponibilidad y apartan sus
+        productos desde cualquier navegador, sin llamadas ni mensajes.
+      </p>
+      <div class="comodidades">
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">01</span>
+          <h3>Existencias claras</h3>
+          <p>Productos cerrados, cartas sueltas y otros artículos con su set, rareza, condición y precio.</p>
+        </article>
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">02</span>
+          <h3>Apartados sencillos</h3>
+          <p>Reserva con pago adelantado y fecha de entrega; el stock se descuenta automáticamente.</p>
+        </article>
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">03</span>
+          <h3>Calendario útil</h3>
+          <p>Preventas y eventos organizados en un mismo lugar, visibles para todos los usuarios.</p>
+        </article>
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">04</span>
+          <h3>Ventas bajo control</h3>
+          <p>Cada venta actualiza el inventario y alimenta el reporte semanal de ingresos.</p>
+        </article>
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">05</span>
+          <h3>Acceso por rol</h3>
+          <p>Los clientes ven catálogo y apartados; el encargado administra todo y consulta reportes.</p>
+        </article>
+        <article class="comodidad">
+          <span class="comodidad__num" aria-hidden="true">06</span>
+          <h3>Historial de actividad</h3>
+          <p>Qué consultan y apartan los clientes, registrado para dar seguimiento al negocio.</p>
+        </article>
+      </div>
+      <p class="doc-link"><a href="docs/proyecto-modelo-de-software.pdf" target="_blank" rel="noopener">Ver especificación del proyecto (PDF)</a></p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <p>Modelo de Software &middot; &copy; <span id="year">2026</span></p>
+    </div>
+  </footer>
+
+  <!-- Diálogos -->
+  <dialog id="dialogo-apartado" class="dialogo">
+    <form id="form-apartado" method="dialog">
+      <h2>Apartar producto</h2>
+      <label>Producto
+        <select name="producto_id" id="apartado-producto" required></select>
+      </label>
+      <label>Cantidad<input type="number" name="cantidad" min="1" step="1" value="1" required></label>
+      <label>Pago adelantado<input type="number" name="pago_adelantado" min="0" step="0.01" required></label>
+      <label>Fecha de entrega (opcional)<input type="date" name="fecha_entrega"></label>
+      <p class="form-error" id="apartado-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button--secondary" type="button" data-cerrar="dialogo-apartado">Cancelar</button>
+        <button class="button button--primary" type="submit">Apartar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-stock" class="dialogo">
+    <form id="form-stock" method="dialog">
+      <h2>Editar existencias</h2>
+      <input type="hidden" name="id">
+      <label>Cantidad<input type="number" name="cantidad" min="0" step="1" required></label>
+      <label>Precio de venta<input type="number" name="precio_venta" min="0" step="0.01" required></label>
+      <p class="form-error" id="stock-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button button--secondary" type="button" data-cerrar="dialogo-stock">Cancelar</button>
+        <button class="button button--primary" type="submit">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="dialogo-carta" class="dialogo dialogo--carta" aria-labelledby="carta-titulo">
+    <div class="carta-visor">
+      <header class="carta-visor__cabecera">
+        <div class="carta-visor__titulos">
+          <p class="eyebrow" id="carta-tipo">Carta</p>
+          <h2 id="carta-titulo">Producto</h2>
+          <p class="muted" id="carta-meta"></p>
+        </div>
+        <button class="dialogo__cerrar" type="button" data-cerrar="dialogo-carta" aria-label="Cerrar visor">×</button>
+      </header>
+
+      <div class="carta-escena" id="carta-escena" tabindex="0" role="group"
+        aria-label="Visor 3D. Arrastra para girar, usa la rueda para acercar y el clic derecho para mover.">
+        <span class="carta-escena__sombra" aria-hidden="true"></span>
+        <div class="carta-3d" id="carta-3d" data-tipo="suelta">
+          <div class="carta-3d__cara carta-3d__cara--frente">
+            <div class="carta-3d__marco">
+              <header class="carta-3d__cabecera">
+                <span class="carta-3d__nombre" id="carta-nombre"></span>
+                <span class="carta-3d__tipo" id="carta-tipo-cara"></span>
+              </header>
+              <div class="carta-3d__arte">
+                <span class="carta-3d__glifo" id="carta-glifo">TCG</span>
+              </div>
+              <footer class="carta-3d__pie">
+                <span class="carta-3d__detalle" id="carta-detalle"></span>
+                <span class="carta-3d__precio" id="carta-precio"></span>
+              </footer>
+            </div>
+            <span class="carta-3d__holo" aria-hidden="true"></span>
+            <span class="carta-3d__brillo" aria-hidden="true"></span>
+          </div>
+          <div class="carta-3d__cara carta-3d__cara--reverso" aria-hidden="true">
+            <span class="carta-3d__marca">TCG</span>
+          </div>
+        </div>
+      </div>
+
+      <footer class="carta-visor__pie">
+        <p class="carta-pista">Arrastra para girar · Rueda para acercar · Clic derecho para mover · Doble clic para voltear</p>
+        <div class="carta-visor__acciones">
+          <button class="button button--secondary button--small" type="button" data-carta="reset">Centrar</button>
+          <button class="button button--secondary button--small" type="button" data-carta="girar">Voltear</button>
+        </div>
+      </footer>
+    </div>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
